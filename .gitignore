@@ -8,3 +8,10 @@ dist/
 
 .env
 !.env.example
+
+test-results/
+playwright-report/
+blob-report/
+
+# 개발 도구 상태 (oh-my-claudecode)
+.omc/
