@@ -11,4 +11,4 @@ cd frontend
 npm install
 npm run dev
 ```
-backend에서 `python -m pytest` 실행: B01/B02는 의도적으로 실패한다. 테스트 대역은 실제 DB를 호출하지 않는다. B03은 브라우저에서 재현한다. 실제 DB 영속성은 등록 후 서버 재시작·조회로 별도 확인한다. 학생의 DAY1 코드가 있다면 그 코드에 동일한 결함을 주입하는 방식을 우선한다.
+backend에서 `python -m pytest` 실행: 테스트 대역(`conftest.py`)을 쓰므로 실제 DB를 호출하지 않는다. B01~B15는 `docs/fix-plan.md`에 따라 수정되었다(B05의 DB 제약은 `supabase/migrations/`에 작성만 하고 미적용). Frontend는 `npm run test:integration`(API 대역), `npm run test:e2e`(실제 Backend·DB 필요)로 확인한다. 실제 DB 영속성은 등록 후 서버 재시작·조회로 별도 확인한다. 학생의 DAY1 코드가 있다면 그 코드에 동일한 결함을 주입하는 방식을 우선한다.
