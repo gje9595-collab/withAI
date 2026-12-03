@@ -1,7 +1,7 @@
 # legacy-v1 리팩토링 보고서
 
 - 작성일: 2026-12-03
-- 상태: **계획 단계, 승인 대기**. 리팩토링 전 기준 상태 확보 완료(§9, 실습용 Supabase 포함 §9.9). 애플리케이션 소스 코드는 아직 바꾸지 않았습니다.
+- 상태: **리팩토링 구현·검증 완료 (§10)**. 리팩토링 전후 테스트 결과가 같음. B05(DB) 마이그레이션은 사용자 실행 대기 (§10.6).
 - 기준 문서: [fix-plan.md](fix-plan.md) §1 (API 계약), [test-report.md](test-report.md) §1~6 (재테스트, 회귀 테스트)
 - 원칙
   - 외부 동작(API 계약, 사용자 기능)은 바꾸지 않습니다.
@@ -421,3 +421,92 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.todos TO service_role;
 - 원본 코드는 `chore: legacy-v1 원본 코드 추가` 커밋에 있습니다. 버그 수정, 테스트, 문서는 그 뒤에 단위별로 커밋했습니다.
 - 리팩토링 전 기준점은 필수 검증을 통과한 마지막 커밋에 붙이는 태그 `day2-am`입니다. 리팩토링 diff는 `git diff day2-am`으로 확인합니다.
 - §9.2의 파일 백업(`backup/`)은 해시 비교용 증거로 함께 커밋해 둡니다.
+
+---
+
+## 10. 리팩토링 결과 (2026-12-03, 사용자 승인 후 구현)
+
+승인 범위: §3.3 Backend 안 B (Repository + 모듈 분리), §4 Frontend 안 A+B (`api.js` + 항목 요청 공통 함수).
+제외 범위: Service 계층, 테스트 헬퍼 정리.
+
+### 10.1 변경 내용
+
+| 파일 | 변경 | 내용 |
+|---|---|---|
+| `backend/main.py` | 수정 | 앱 조립과 라우트 4개만 남김. `found_or_404()`로 PATCH·DELETE의 "0행이면 404" 중복 제거 (B-D1). 테스트가 쓰는 이름(`app`, `repo`, `get`, `create`, `Create`, `Patch`) 유지 |
+| `backend/settings.py` | 신규 | `load_dotenv()`, `REQUIRED_ENV`, `CORS_ORIGINS`, `lifespan` |
+| `backend/errors.py` | 신규 | 예외→JSON 미들웨어, 503·500 핸들러, `install_error_handlers(app)`. CORS보다 먼저 호출해야 한다는 규칙을 문서화 (RK1) |
+| `backend/schemas.py` | 신규 | `Title`, `Create`, `Patch`, `Todo`, `DeleteResult` (코드 그대로 이동) |
+| `backend/repository.py` | 신규 | `TodoRepository(table)`: `list/create/update/delete`. 행 또는 `None`만 반환하고 HTTP 예외는 던지지 않음 (B-D2) |
+| `frontend/api.js` | 신규 | `ApiError`, `errorMessage`, `request`(코드 그대로 이동) + `todoApi.list/create/update/remove` (F-D1, F-D3) |
+| `frontend/src.jsx` | 수정 | `todoApi`만 사용. `toggle`·`remove`의 공통 뼈대를 `runForItem(t, action, onNotFound)`로 통합. 404 문구를 상수로 둠 (F-D2) |
+
+바꾸지 않은 것: 테스트 파일 전부, `conftest.py`, `playwright.config.js`, `package.json`, `index.html`, `.env`, `supabase/`.
+- 확인 방법: `sha256sum -c backup/refactoring-baseline-2026-12-03/SHA256SUMS`
+- 결과: `main.py`, `src.jsx` 2개만 다르고 나머지 13개는 OK입니다.
+
+### 10.2 코드 규모
+
+| 구분 | 리팩토링 전 (전체 줄 / 빈 줄 제외) | 리팩토링 후 (전체 줄 / 빈 줄 제외) |
+|---|---|---|
+| Backend | `main.py` 141 / 102 | `main.py` 67 / 48, `settings.py` 25 / 19, `errors.py` 40 / 29, `schemas.py` 39 / 28, `repository.py` 27 / 18 → 합계 198 / 142 |
+| Frontend | `src.jsx` 106 / 95 | `src.jsx` 81 / 72, `api.js` 36 / 31 → 합계 117 / 103 |
+
+- 전체 줄 수는 늘었습니다. 모듈별 import, 모듈 설명 주석, `install_error_handlers`의 순서 규칙 설명 때문입니다.
+- `main.py`는 141줄에서 67줄로, `src.jsx`는 106줄에서 81줄로 줄었습니다.
+- 대신 각 파일이 하나의 책임만 갖게 되었습니다.
+
+### 10.3 테스트 결과 비교 (같은 테스트, 같은 기대값)
+
+| # | 테스트 | 리팩토링 전 (`day2-am`) | 리팩토링 후 | 판정 |
+|---|---|---|---|---|
+| T1 | pytest (메모리 대역) | 45 PASS / 3 SKIP | 45 PASS / 3 SKIP | 같음 |
+| T2 | Playwright `integration` (API 대역) | 8 PASS | 8 PASS | 같음 |
+| T3 | `vite build` | 성공, 225.86 kB | 성공, 225.91 kB (`api.js` 모듈 분리로 +0.05 kB) | 같음 |
+| T4 | `/openapi.json` | 기준 파일 | **바이트 단위로 같음** | 같음 |
+| T5 | realdb pytest (로컬 대역 DB) | 2 PASS | 2 PASS | 같음 |
+| T6 | Playwright `e2e` (로컬 대역 DB) | 8 PASS / 1 SKIP | 8 PASS / 1 SKIP | 같음 |
+| T1′ | pytest 전체 (실습용 Supabase) | 47 PASS / 1 FAIL | 47 PASS / 1 FAIL | 같음 |
+| T5′ | REG-001~006 (실습용 Supabase) | 2 PASS | 2 PASS | 같음 |
+| T6′ | Playwright `e2e` (실습용 Supabase) | 8 PASS / 1 SKIP | 8 PASS / 1 SKIP | 같음 |
+
+- FAIL 1건(T1′): `test_b05_db_rejects_blank_title`. 리팩토링 전부터 있던 FAIL이고 원인은 DB 제약 미적용입니다 (§10.6). 리팩토링과는 관계없습니다.
+- SKIP 1건(T6, T6′): `화면에서 제목을 수정한다` (`test.fixme`). 화면에 제목 수정 기능이 없습니다.
+- 테스트 데이터: 실제 DB는 테스트 전후 모두 0행입니다. 로컬 대역 DB에는 미리 넣어 둔 행만 남았습니다.
+
+### 10.4 계약·기능 유지 확인
+- API 계약: `/openapi.json`이 리팩토링 전과 같습니다. 경로, 메서드, 요청·응답 스키마, 컴포넌트 이름이 모두 그대로입니다.
+- 오류 응답: B06 테스트 6개가 통과했습니다. 503·500 JSON 응답과 CORS 헤더가 유지되어, 미들웨어 등록 순서가 지켜졌음을 확인했습니다 (RK1).
+- 화면 동작: B03(토글 갱신), B07(오류 표시, 입력 유지), B11(중복 제출, 늦은 응답)이 통과했고 E2E 회귀(REG-001~007)도 통과했습니다.
+- 한 가지 내부 변화가 있습니다. 오류 로그의 logger 이름이 `main`에서 `errors`로 바뀌었습니다. 응답에는 영향이 없습니다.
+
+### 10.5 위험 대응 결과
+| # | 위험 | 결과 |
+|---|---|---|
+| RK1 | 미들웨어 순서 | `install_error_handlers` 호출을 CORS 등록 앞에 고정하고 docstring에 규칙을 기록. B06 PASS |
+| RK2 | 테스트가 쓰는 이름 | 모두 유지. 테스트 파일 수정 없이 T1 PASS |
+| RK3 | OpenAPI 컴포넌트 이름 | 바뀌지 않음 (T4) |
+| RK4 | 순환 import | 하위 모듈은 `main`을 import하지 않음 |
+| RK5 | 요청 형식 | URL, 메서드, 헤더, 본문이 같음. B03 PATCH 본문 단언과 API 대역 URL 패턴으로 확인 |
+| RK6 | B11 동작 | `remove`의 "요청 → 재조회" 순서 유지. B11 테스트 2개 PASS |
+| RK7 | 실제 DB 미검증 | 해소. 실습용 Supabase로 전후 비교 완료 |
+| RK8 | 되돌리기 | Git 태그 `day2-am`이 리팩토링 전 기준. `git diff day2-am`으로 변경 확인 가능 |
+
+### 10.6 B05 DB 제약 마이그레이션 (사용자 실행 필요)
+- 마이그레이션 적용은 승인되었습니다.
+- 하지만 이 작업 환경의 `service_role` secret key로는 PostgREST의 데이터 조작만 할 수 있습니다. DDL(`ALTER TABLE`)은 실행할 수 없습니다. DB 비밀번호, Supabase 관리 토큰, CLI도 없습니다.
+- Supabase SQL Editor에서 아래 문장을 실행해야 합니다. `migrations/20261202_title_check.sql`의 1)·3)·4)단계에 해당하며, 테이블이 비어 있으므로 2)단계 정리는 필요 없습니다.
+
+```sql
+-- 1) 불량 행 확인 (0건이어야 함)
+SELECT id, title FROM public.todos
+WHERE title !~ '\S' OR char_length(title) > 200 OR title ~ '^\s|\s$';
+-- 3) 제약 추가
+ALTER TABLE public.todos
+  ADD CONSTRAINT todos_title_check
+  CHECK (title ~ '\S' AND char_length(title) <= 200) NOT VALID;
+-- 4) 기존 행까지 검사
+ALTER TABLE public.todos VALIDATE CONSTRAINT todos_title_check;
+```
+
+적용한 뒤 `RUN_REAL_DB_TESTS=1 python -m pytest test_bug_repro.py -k b05_db`가 PASS여야 합니다. 그때까지 B05(DB)는 **FAIL(미적용)** 상태입니다.
